@@ -1,0 +1,653 @@
+REPORT z45_pp2.
+
+TABLES: yemployee_data, ymenu_card, ytrans_data, yitems.
+
+*---------------------------------------------------------------------*
+* Types
+*---------------------------------------------------------------------*
+TYPES: BEGIN OF ty_menu,
+         itemid    TYPE y_de_itid,
+         item_name TYPE y_de_itnm,
+         price     TYPE y_de_pr,
+         currency  TYPE y_de_curr,
+       END OF ty_menu.
+
+TYPES: BEGIN OF ty_cart,
+         itemid    TYPE y_de_itid,
+         item_name TYPE y_de_itnm,
+         price     TYPE y_de_pr,
+         qty       TYPE i,
+         total     TYPE p LENGTH 4 DECIMALS 2,
+       END OF ty_cart.
+
+
+
+*---------------------------------------------------------------------*
+* Internal Tables
+*---------------------------------------------------------------------*
+DATA: lt_menu TYPE TABLE OF ty_menu,
+      ls_menu TYPE ty_menu.
+
+DATA: lt_cart TYPE TABLE OF ty_cart,
+      ls_cart TYPE ty_cart.
+
+*---------------------------------------------------------------------*
+* Flags
+*---------------------------------------------------------------------*
+DATA: gv_login       TYPE abap_bool VALUE abap_false,
+      gv_order       TYPE abap_bool VALUE abap_false,
+      gv_payselected TYPE abap_bool VALUE abap_false.
+
+DATA: gv_paymode TYPE string VALUE 'Cash'.
+
+*---------------------------------------------------------------------*
+* Variables
+*---------------------------------------------------------------------*
+DATA: lv_total TYPE int4,
+      lv_items TYPE char6,
+      lv_order TYPE ytrans_data-order_id.
+
+DATA: ls_trans TYPE ytrans_data,
+      ls_item  TYPE yitems.
+
+*---------------------------------------------------------------------*
+* ALV
+*---------------------------------------------------------------------*
+DATA: lo_menu        TYPE REF TO cl_salv_table,
+      lo_menu_events TYPE REF TO cl_salv_events_table.
+
+DATA: lo_cart        TYPE REF TO cl_salv_table,
+      lo_cart_events TYPE REF TO cl_salv_events_table.
+
+*---------------------------------------------------------------------*
+* Menu Event Class
+*---------------------------------------------------------------------*
+CLASS lcl_menu_event DEFINITION.
+  PUBLIC SECTION.
+    METHODS on_double_click
+                FOR EVENT double_click OF cl_salv_events_table
+      IMPORTING row column.
+ENDCLASS.
+
+DATA go_menu_event TYPE REF TO lcl_menu_event.
+
+CLASS lcl_menu_event IMPLEMENTATION.
+  METHOD on_double_click.
+
+    READ TABLE lt_menu INTO ls_menu INDEX row.
+
+    IF sy-subrc = 0.
+
+      READ TABLE lt_cart INTO ls_cart WITH KEY itemid = ls_menu-itemid.
+
+      IF sy-subrc = 0.
+
+        ls_cart-qty = ls_cart-qty + 1.
+        ls_cart-total = ls_cart-qty * ls_cart-price.
+        MODIFY lt_cart FROM ls_cart INDEX sy-tabix.
+
+      ELSE.
+
+        CLEAR ls_cart.
+
+        ls_cart-itemid = ls_menu-itemid.
+        ls_cart-item_name = ls_menu-item_name.
+        ls_cart-price = ls_menu-price.
+        ls_cart-qty = 1.
+        ls_cart-total = ls_menu-price.
+
+        APPEND ls_cart TO lt_cart.
+
+      ENDIF.
+
+      gv_order = abap_true.
+
+      MESSAGE 'Item added to cart' TYPE 'S'.
+
+    ENDIF.
+
+  ENDMETHOD.
+ENDCLASS.
+
+*---------------------------------------------------------------------*
+* Cart Event Class
+*---------------------------------------------------------------------*
+CLASS lcl_cart_event DEFINITION.
+  PUBLIC SECTION.
+    METHODS on_double_click
+                FOR EVENT double_click OF cl_salv_events_table
+      IMPORTING row column.
+ENDCLASS.
+
+DATA go_cart_event TYPE REF TO lcl_cart_event.
+
+CLASS lcl_cart_event IMPLEMENTATION.
+  METHOD on_double_click.
+
+    READ TABLE lt_cart INTO ls_cart INDEX row.
+
+    IF sy-subrc = 0.
+
+      IF ls_cart-qty > 1.
+
+        ls_cart-qty = ls_cart-qty - 1.
+        ls_cart-total = ls_cart-qty * ls_cart-price.
+        MODIFY lt_cart FROM ls_cart INDEX row.
+
+      ELSE.
+
+        DELETE lt_cart INDEX row.
+
+      ENDIF.
+
+      PERFORM display_cart.
+
+    ENDIF.
+
+  ENDMETHOD.
+ENDCLASS.
+
+*---------------------------------------------------------------------*
+* Selection Screen
+*---------------------------------------------------------------------*
+
+
+
+
+SELECTION-SCREEN BEGIN OF block a WITH FRAME title text-000.
+PARAMETERS p_emp TYPE yemp_id_ele.
+SELECTION-SCREEN END OF block a.
+
+*---------------------------------------------------------------------*
+* Smart Forms
+*---------------------------------------------------------------------*
+
+
+TYPES : BEGIN OF st_items,
+          EMP_ID    type  YEMP_ID_ELE,
+          ITEMID    type  Y_DE_ITID,
+          ITEM_NAME type  Y_DE_ITNM,
+          QTY	      type YDE_NO_OF_ITEMS,
+          PRICE     type  Y_DE_PR,
+          TOTAL     type  Y_DE_TOTAL,
+          CURRENCY  type  Y_DE_CURR,
+        END OF st_items,
+
+        BEGIN OF st_emp,
+          EMP_ID   type  YEMP_ID_ELE,
+          EMP_NAME  type YEMP_NAME,
+        END OF st_emp.
+
+
+
+data : LT_ITM	TYPE TABLE OF	ST_ITEMS,
+       LS_ITM TYPE  ST_ITEMS,
+       LS_EMP TYPE  st_emp,
+       LT_EMP	TYPE TABLE OF	st_emp.
+
+data: lv_fname type RS38L_FNAM,
+      lv_id    type z25_de_std_id,
+      ls_op    type SSFCOMPOP,
+      ls_cp    type SSFCTRLOP.
+
+START-OF-SELECTION.
+
+SELECT
+EMP_ID
+ITEMID
+ITEM_NAME
+QTY
+PRICE
+TOTAL
+CURRENCY
+FROM yitems
+INTO TABLE LT_itm
+WHERE emp_id = p_emp.
+
+SELECT EMP_ID
+       EMP_NAME
+  from YEMPLOYEE_DATA into TABLE lt_emp WHERE emp_id = p_emp.
+
+
+
+
+SELECTION-SCREEN BEGIN OF LINE.
+SELECTION-SCREEN PUSHBUTTON 10(10) btn_log USER-COMMAND log.
+SELECTION-SCREEN PUSHBUTTON 25(10) btn_ord USER-COMMAND ord.
+SELECTION-SCREEN PUSHBUTTON 40(10) btn_cart USER-COMMAND crt.
+SELECTION-SCREEN PUSHBUTTON 55(10) btn_pay USER-COMMAND pay.
+SELECTION-SCREEN PUSHBUTTON 70(10) btn_bill USER-COMMAND bill.
+SELECTION-SCREEN END OF LINE.
+
+INITIALIZATION.
+
+  btn_log = 'LOGIN'.
+  btn_ord = 'ORDER'.
+  btn_cart = 'CART'.
+  btn_pay = 'PAYMENT'.
+  btn_bill = 'BILL'.
+
+*---------------------------------------------------------------------*
+* Button Visibility
+*---------------------------------------------------------------------*
+AT SELECTION-SCREEN OUTPUT.
+
+  LOOP AT SCREEN.
+
+* Disable Employee ID after login
+    IF screen-name = 'P_EMP' AND gv_login = abap_true.
+      screen-input = 0.
+      MODIFY SCREEN.
+    ENDIF.
+
+*------------------------------------------------------------------*
+*   AFTER PAYMENT: Only BILL button active
+*------------------------------------------------------------------*
+    IF gv_payselected = abap_true.
+
+      IF screen-name = 'BTN_BILL'.
+        screen-active = 1.
+      ELSEIF screen-name = 'BTN_LOG'
+          OR screen-name = 'BTN_ORD'
+          OR screen-name = 'BTN_CART'
+          OR screen-name = 'BTN_PAY'.
+        screen-active = 0.
+      ENDIF.
+
+      MODIFY SCREEN.
+      CONTINUE.
+
+    ENDIF.
+
+*------------------------------------------------------------------*
+* Normal Flow (Before Payment)
+*------------------------------------------------------------------*
+
+* Hide LOGIN button after login
+    IF screen-name = 'BTN_LOG' AND gv_login = abap_true.
+      screen-active = 0.
+      MODIFY SCREEN.
+    ENDIF.
+
+* ORDER button visible only after login
+    IF screen-name = 'BTN_ORD'.
+      screen-active = COND #( WHEN gv_login = abap_true THEN 1 ELSE 0 ).
+      MODIFY SCREEN.
+    ENDIF.
+
+* CART button visible only after login
+    IF screen-name = 'BTN_CART'.
+      screen-active = COND #( WHEN gv_login = abap_true THEN 1 ELSE 0 ).
+      MODIFY SCREEN.
+    ENDIF.
+
+* PAYMENT button visible after order
+    IF screen-name = 'BTN_PAY'.
+      screen-active = COND #( WHEN gv_order = abap_true THEN 1 ELSE 0 ).
+      MODIFY SCREEN.
+    ENDIF.
+
+* BILL button visible after payment
+    IF screen-name = 'BTN_BILL'.
+      screen-active = COND #( WHEN gv_payselected = abap_true THEN 1 ELSE 0 ).
+      MODIFY SCREEN.
+    ENDIF.
+
+  ENDLOOP.
+
+*---------------------------------------------------------------------*
+* Button Logic
+*---------------------------------------------------------------------*
+AT SELECTION-SCREEN.
+
+  CASE sy-ucomm.
+
+    WHEN 'LOG'.
+
+      SELECT SINGLE emp_id
+      FROM yemployee_data
+      INTO @DATA(lv_emp)
+      WHERE emp_id = @p_emp.
+
+      IF sy-subrc <> 0.
+        MESSAGE 'Invalid Employee ID' TYPE 'E'.
+      ELSE.
+        MESSAGE 'Login Successful' TYPE 'S'.
+        gv_login = abap_true.
+      ENDIF.
+
+    WHEN 'ORD'.
+      PERFORM display_menu.
+
+    WHEN 'CRT'.
+
+      IF lt_cart IS INITIAL.
+        MESSAGE 'Cart Empty' TYPE 'E'.
+      ENDIF.
+
+      PERFORM display_cart.
+
+    WHEN 'PAY'.
+
+      DATA lv_answer TYPE c.
+
+      CALL FUNCTION 'POPUP_TO_CONFIRM'
+        EXPORTING
+          text_question = 'YES = Cash / NO = Online'
+        IMPORTING
+          answer        = lv_answer.
+
+      IF lv_answer = '1'.
+        gv_paymode = 'Cash'.
+      ELSE.
+        gv_paymode = 'Online'.
+      ENDIF.
+
+      gv_payselected = abap_true.
+
+      MESSAGE 'Payment Mode Selected' TYPE 'S'.
+
+    WHEN 'BILL'.
+
+      IF gv_payselected = abap_false.
+        MESSAGE 'Select payment mode first' TYPE 'E'.
+      ENDIF.
+
+      PERFORM generate_bill.
+
+
+     SUBMIT (sy-repid) AND RETURN.
+
+     when ' '.
+       call screen 1000.
+
+  ENDCASE.
+
+*---------------------------------------------------------------------*
+* Display Menu
+*---------------------------------------------------------------------*
+FORM display_menu.
+
+SELECT itemid item_name price currency
+INTO TABLE lt_menu
+FROM ymenu_card.
+
+TRY.
+
+  cl_salv_table=>factory(
+    IMPORTING r_salv_table = lo_menu
+    CHANGING  t_table      = lt_menu ).
+
+  lo_menu_events = lo_menu->get_event( ).
+
+  CREATE OBJECT go_menu_event.
+
+  SET HANDLER go_menu_event->on_double_click FOR lo_menu_events.
+
+  lo_menu->display( ).
+
+CATCH cx_salv_msg INTO DATA(lx_msg).
+  MESSAGE lx_msg->get_text( ) TYPE 'E'.
+ENDTRY.
+
+ENDFORM.
+
+
+*---------------------------------------------------------------------*
+* Display Cart
+*---------------------------------------------------------------------*
+FORM display_cart.
+
+DATA: lo_aggr TYPE REF TO cl_salv_aggregations,
+      lo_cols TYPE REF TO cl_salv_columns_table,
+      lo_col  TYPE REF TO cl_salv_column.
+
+TRY.
+
+  cl_salv_table=>factory(
+    IMPORTING r_salv_table = lo_cart
+    CHANGING  t_table      = lt_cart ).
+
+*--------------------------------------------------*
+* 👉 Set Column Headers
+*--------------------------------------------------*
+  lo_cols = lo_cart->get_columns( ).
+
+  TRY.
+
+* Qty column
+    lo_col ?= lo_cols->get_column( 'QTY' ).
+    lo_col->set_short_text( 'Qty' ).
+    lo_col->set_medium_text( 'Quantity' ).
+    lo_col->set_long_text( 'No. of Items' ).
+
+* Total column
+    lo_col ?= lo_cols->get_column( 'TOTAL' ).
+    lo_col->set_short_text( 'Total' ).
+    lo_col->set_medium_text( 'Total Amt' ).
+    lo_col->set_long_text( 'Total Amount' ).
+
+  CATCH cx_salv_not_found.
+    MESSAGE 'Column not found while setting header' TYPE 'E'.
+  ENDTRY.
+
+*--------------------------------------------------*
+* Events
+*--------------------------------------------------*
+  lo_cart_events = lo_cart->get_event( ).
+
+  CREATE OBJECT go_cart_event.
+
+  SET HANDLER go_cart_event->on_double_click FOR lo_cart_events.
+
+*--------------------------------------------------*
+* Aggregation (Footer Totals)
+*--------------------------------------------------*
+  lo_aggr = lo_cart->get_aggregations( ).
+
+  lo_aggr->add_aggregation(
+      columnname  = 'QTY'
+      aggregation = if_salv_c_aggregation=>total ).
+
+  lo_aggr->add_aggregation(
+      columnname  = 'TOTAL'
+      aggregation = if_salv_c_aggregation=>total ).
+
+*--------------------------------------------------*
+* Display
+*--------------------------------------------------*
+  lo_cart->display( ).
+
+CATCH cx_salv_msg INTO DATA(lx_msg).
+  MESSAGE lx_msg->get_text( ) TYPE 'E'.
+
+CATCH cx_salv_data_error.
+  MESSAGE 'SALV Data Error' TYPE 'E'.
+
+CATCH cx_salv_existing.
+  MESSAGE 'Aggregation already exists' TYPE 'E'.
+
+CATCH cx_salv_not_found.
+  MESSAGE 'Column not found in ALV' TYPE 'E'.
+
+ENDTRY.
+
+ENDFORM.
+
+
+*---------------------------------------------------------------------*
+* Generate Bill
+*---------------------------------------------------------------------*
+FORM generate_bill.
+
+*------------------------------------------------------------------*
+* Generate Order Header
+*------------------------------------------------------------------*
+
+SELECT MAX( order_id )
+INTO lv_order
+FROM ytrans_data.
+
+IF lv_order IS INITIAL.
+lv_order = 1.
+ELSE.
+lv_order = lv_order + 1.
+ENDIF.
+
+*------------------------------------------------------------------*
+* Build Item Table for SmartForm
+*------------------------------------------------------------------*
+
+REFRESH lt_itm.
+
+LOOP AT lt_cart INTO ls_cart.
+
+CLEAR ls_itm.
+
+ls_itm-emp_id    = p_emp.
+ls_itm-itemid    = ls_cart-itemid.
+ls_itm-item_name = ls_cart-item_name.
+ls_itm-qty       = ls_cart-qty.
+ls_itm-price     = ls_cart-price.
+ls_itm-total     = ls_cart-total.
+ls_itm-currency  = 'INR'.
+
+APPEND ls_itm TO lt_itm.
+
+ENDLOOP.
+
+*------------------------------------------------------------------*
+* Get Employee Data
+*------------------------------------------------------------------*
+
+REFRESH lt_emp.
+
+SELECT emp_id
+emp_name
+INTO TABLE lt_emp
+FROM yemployee_data
+WHERE emp_id = p_emp.
+
+*------------------------------------------------------------------*
+* Calculate Total Items and Amount
+*------------------------------------------------------------------*
+
+CLEAR: lv_total, lv_items.
+
+LOOP AT lt_cart INTO ls_cart.
+
+lv_total = lv_total + ls_cart-total.
+lv_items = lv_items + ls_cart-qty.
+
+ENDLOOP.
+
+
+
+*------------------------------------------------------------------*
+* Insert Order Header
+*------------------------------------------------------------------*
+
+SELECT SINGLE emp_name
+INTO @DATA(lv_name)
+FROM yemployee_data
+WHERE emp_id = @p_emp.
+
+CLEAR ls_trans.
+
+ls_trans-mandt       = sy-mandt.
+ls_trans-order_id    = lv_order.
+ls_trans-emp_id      = p_emp.
+ls_trans-emp_name    = lv_name.
+ls_trans-no_of_items = lv_items.
+ls_trans-total       = lv_total.
+ls_trans-payment     = gv_paymode.
+ls_trans-udate       = sy-datum.
+ls_trans-time        = sy-uzeit.
+
+INSERT ytrans_data FROM ls_trans.
+
+*------------------------------------------------------------------*
+* Insert Cart Items into YITEMS
+*------------------------------------------------------------------*
+
+LOOP AT lt_cart INTO ls_cart.
+
+CLEAR ls_item.
+
+ls_item-mandt     = sy-mandt.
+ls_item-emp_id    = p_emp.
+ls_item-itemid    = ls_cart-itemid.
+ls_item-item_name = ls_cart-item_name.
+ls_item-qty       = ls_cart-qty.
+ls_item-price     = ls_cart-price.
+ls_item-total     = ls_cart-total.
+ls_item-payment   = gv_paymode.
+ls_item-currency  = 'INR'.
+ls_item-udate = sy-datum.
+ls_item-time  = sy-uzeit.
+
+INSERT yitems FROM ls_item.
+
+ENDLOOP.
+
+*------------------------------------------------------------------*
+* Commit Database Changes
+*------------------------------------------------------------------*
+
+COMMIT WORK.
+
+CLEAR lt_cart.
+REFRESH lt_cart.
+
+gv_order = abap_false.
+gv_payselected = abap_false.
+
+*------------------------------------------------------------------*
+* Call SmartForm
+*------------------------------------------------------------------*
+
+CALL FUNCTION 'SSF_FUNCTION_MODULE_NAME'
+EXPORTING
+formname = 'ZPROJ_1'
+IMPORTING
+fm_name  = lv_fname.
+
+ls_op-TDDEST    = 'LOCL'.
+ls_cp-NO_DIALOG = 'X'.
+ls_cp-PREVIEW   = 'X'.
+
+CALL FUNCTION lv_fname
+EXPORTING
+i_billno = 'YBILL'
+lv_total = lv_total
+lv_items = lv_items
+lv_answer = gv_paymode
+ORDER_ID  = lv_order
+control_parameters = ls_cp
+output_options     = ls_op
+user_settings      = ' '
+TABLES
+lt_emp   = lt_emp
+lt_itm   = lt_itm
+EXCEPTIONS
+formatting_error = 1
+internal_error   = 2
+send_error       = 3
+user_canceled    = 4
+OTHERS           = 5.
+
+COMMIT WORK.
+
+CLEAR lt_cart.
+REFRESH lt_cart.
+
+*------------------------------------------------------------------*
+* Reset everything (VERY IMPORTANT)
+*------------------------------------------------------------------*
+CLEAR: gv_login,
+       gv_order,
+       gv_payselected,
+       p_emp.
+
+
+ENDFORM.
